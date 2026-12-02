@@ -4,4 +4,5 @@
 laterite_core::migration_set! {
     module_id: "rainmill.whatsapp",
     m0001_create_whatsapp,
+    m0002_track_templates,
 }

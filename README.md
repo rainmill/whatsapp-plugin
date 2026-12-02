@@ -43,6 +43,34 @@ Templates lists each template with its category, its review status and, for the 
 
 Templates, New template: a name, a category, the message with `{{1}}`, `{{2}}` where values go, and a sample of each value. The preview beside the form follows what is typed. Check names anything Meta's rules refuse; Submit to Meta for review then sends it, and the list shows it in review until Meta decides. Delete at Meta removes one language of a template.
 
+Every template sent for review is tracked: when it went, each status Meta reported, and how long the review took. The list shows "In review for 2 h 5 min" or "Approved in 3 h 12 min" under the status, and a template's page lists its history.
+
+## Bring templates with a plugin
+
+A plugin that sends templates registers each one as a `Seed`:
+
+```rust
+use rainmill_whatsapp::{Draft, Seed};
+
+registry.add(Seed::new("acme.shop", Draft {
+    name: "order_ready".into(),
+    category: "UTILITY".into(),
+    language: "en".into(),
+    body: "Hi {{1}}, order {{2}} is ready.".into(),
+    samples: vec!["Asha".into(), "A-100".into()],
+    footer: "Reply STOP to unsubscribe".into(),
+    ..Default::default()
+}));
+```
+
+| Status | When |
+| --- | --- |
+| Waiting for setup | The seed is held; no working WhatsApp credential has answered yet |
+| Ready to submit | Test connection or Sync now succeeded |
+| In review, Approved, Rejected | As Meta reports, after Submit for approval |
+
+Templates, Submit for approval sends every ready template; a template's own page sends one. A seed whose name and language Meta already holds is not added again, and a seed Meta's rules refuse is left out and logged.
+
 ## Send a message
 
 ```rust
@@ -79,7 +107,7 @@ A message stays queued and is tried five times over fifteen minutes when Meta is
 
 | Permission | Grants |
 | --- | --- |
-| `rainmill.whatsapp.templates` | The Templates screen: Sync now, New template, Delete at Meta |
+| `rainmill.whatsapp.templates` | The Templates screen: Sync now, New template, Submit for approval, Delete at Meta |
 | `rainmill.whatsapp.messages` | The Messages screen |
 
 ## License

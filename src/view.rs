@@ -225,6 +225,18 @@ pub(crate) fn pill(tone: &str, label: &str) -> String {
     )
 }
 
+/// A length of time as a reader takes it in: `45 min`, `3 h 12 min`, `2 d 4 h`.
+pub(crate) fn span(took: chrono::Duration) -> String {
+    let minutes = took.num_minutes().max(0);
+    let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
+    match (days, hours) {
+        (0, 0) if minutes == 0 => "under a minute".to_string(),
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{days} d {hours} h"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

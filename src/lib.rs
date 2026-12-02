@@ -15,16 +15,18 @@ pub mod graph;
 pub mod messages;
 pub mod migrations;
 mod schema;
+pub mod seeds;
 pub mod templates;
 mod view;
 pub mod webhook;
 
 use laterite_admin::form::FormField;
-use laterite_core::{t, Crypt, Db, MigrationSet, Module, ModuleId, Registry};
+use laterite_core::{t, BootCx, CoreResult, Crypt, Db, MigrationSet, Module, ModuleId, Registry};
 use rainmill_vault::{KindReg, Lease, SlotReg, VaultError};
 
 pub use graph::{use_graph, Graph, GraphError};
 pub use messages::{send, Message, MessageFailed};
+pub use seeds::Seed;
 pub use templates::{Draft, Preview, Template};
 
 /// The kind of credential the plugin reads from the vault.
@@ -192,5 +194,17 @@ impl Module for WhatsAppModule {
         laterite_core::queue::QueueRegistry::add_job::<messages::SendMessage>(registry);
         admin::register(registry);
         webhook::register(registry);
+    }
+
+    async fn boot(&self, cx: &BootCx<'_>) -> CoreResult<()> {
+        seeds::gather(cx.registry);
+        let planted = async {
+            let ready = seeds::setup_works(cx.db).await?;
+            seeds::plant(cx.db, ready).await
+        };
+        if let Err(e) = planted.await {
+            tracing::error!(error = %e, "the seeded WhatsApp templates could not be stored");
+        }
+        Ok(())
     }
 }

@@ -440,6 +440,13 @@ impl Action for Test {
 
     async fn part(&self, cx: &ActionCx<'_>, code: &str) -> PartResult {
         let outcome = run_part(&reader(cx), code).await;
+        // The account answering is the setup working: templates waiting for
+        // it may now go for review.
+        if code == "account" && matches!(outcome, Outcome::Passed(_)) {
+            if let Err(e) = crate::seeds::promote(cx.db).await {
+                tracing::warn!(error = %e, "the waiting templates could not be marked ready");
+            }
+        }
         // The account answering is Meta taking the credential; an account
         // with no app subscribed is mended by subscribing one.
         let accepted = code == "account" && matches!(outcome, Outcome::Passed(_));

@@ -10,7 +10,7 @@ use laterite_core::{AnyRowExt, Crypt, Db};
 use sea_query::{Expr, Order, Query};
 
 use crate::graph::{Method, Request};
-use crate::schema::WhatsappTemplates as Templates;
+use crate::schema::{WhatsappTemplateEvents as Events, WhatsappTemplates as Templates};
 use crate::{Account, WhatsAppError};
 
 /// A message template, as Meta last reported it.
@@ -34,12 +34,62 @@ pub struct Template {
     pub components: Value,
     /// When it was last read from Meta.
     pub synced_at: String,
+    /// The module that seeded it, when one did.
+    pub source: Option<String>,
+    /// When it was sent to Meta for review.
+    pub submitted_at: Option<String>,
+    /// When Meta approved or rejected it.
+    pub reviewed_at: Option<String>,
+}
+
+/// Held here because the WhatsApp credential is not set up and working yet.
+pub const WAITING: &str = "WAITING";
+/// Held here, ready to be sent to Meta for review.
+pub const READY: &str = "READY";
+/// Sent to Meta; recorded in a template's history, never as its status.
+pub const SUBMITTED: &str = "SUBMITTED";
+/// Meta refused to take it for review; recorded in its history.
+pub const NOT_TAKEN: &str = "NOT_TAKEN";
+
+/// One status a template passed through.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// [`WAITING`], [`READY`], [`SUBMITTED`], [`NOT_TAKEN`] or a status Meta reported.
+    pub status: String,
+    /// Meta's reason or the refusal, when there was one.
+    pub detail: Option<String>,
+    /// When it happened.
+    pub at: String,
 }
 
 impl Template {
     /// Whether Meta lets it be sent.
     pub fn approved(&self) -> bool {
         self.status == "APPROVED"
+    }
+
+    /// Whether it is held here and Meta has not seen it.
+    pub fn held(&self) -> bool {
+        self.status == WAITING || self.status == READY
+    }
+
+    /// How long Meta took to decide, once it has.
+    pub fn review_took(&self) -> Option<chrono::Duration> {
+        let at = |t: &Option<String>| {
+            chrono::DateTime::parse_from_rfc3339(t.as_deref()?)
+                .ok()
+                .map(|t| t.with_timezone(&Utc))
+        };
+        Some(at(&self.reviewed_at)? - at(&self.submitted_at)?)
+    }
+
+    /// How long it has been in review, while it is.
+    pub fn in_review_for(&self) -> Option<chrono::Duration> {
+        if self.status != "PENDING" {
+            return None;
+        }
+        let submitted = chrono::DateTime::parse_from_rfc3339(self.submitted_at.as_deref()?).ok()?;
+        Some(Utc::now() - submitted.with_timezone(&Utc))
     }
 
     fn component(&self, kind: &str) -> Option<&Value> {
@@ -254,10 +304,13 @@ fn from_row(row: &sqlx::any::AnyRow) -> Result<Template, sqlx::Error> {
             .filter(|r| !r.is_empty() && r != "NONE"),
         components: serde_json::from_str(&row.get_text("components")?).unwrap_or(Value::Null),
         synced_at: row.get_text("synced_at")?,
+        source: row.get_text_opt("source")?.filter(|s| !s.is_empty()),
+        submitted_at: row.get_text_opt("submitted_at")?.filter(|s| !s.is_empty()),
+        reviewed_at: row.get_text_opt("reviewed_at")?.filter(|s| !s.is_empty()),
     })
 }
 
-const COLUMNS: [Templates; 9] = [
+const COLUMNS: [Templates; 12] = [
     Templates::Id,
     Templates::WaId,
     Templates::Name,
@@ -267,7 +320,78 @@ const COLUMNS: [Templates; 9] = [
     Templates::RejectedReason,
     Templates::Components,
     Templates::SyncedAt,
+    Templates::Source,
+    Templates::SubmittedAt,
+    Templates::ReviewedAt,
 ];
+
+/// Whether `status` is Meta's decision on a review.
+fn decided(status: &str) -> bool {
+    matches!(status, "APPROVED" | "REJECTED")
+}
+
+/// Adds a status to a template's history.
+pub(crate) async fn record(
+    db: &Db,
+    name: &str,
+    language: &str,
+    status: &str,
+    detail: Option<&str>,
+    at: &str,
+) -> Result<(), WhatsAppError> {
+    let (sql, values) = build(
+        db.backend,
+        Query::insert()
+            .into_table(Events::Table)
+            .columns([
+                Events::Name,
+                Events::Language,
+                Events::Status,
+                Events::Detail,
+                Events::At,
+            ])
+            .values_panic([
+                name.into(),
+                language.into(),
+                status.into(),
+                detail.filter(|d| !d.is_empty()).map(str::to_string).into(),
+                at.into(),
+            ])
+            .to_owned(),
+    );
+    bind_values(sqlx::query(&sql), values)
+        .execute(&db.pool)
+        .await?;
+    Ok(())
+}
+
+/// Every status a template passed through, oldest first.
+pub async fn history(db: &Db, name: &str, language: &str) -> Result<Vec<Event>, WhatsAppError> {
+    let (sql, values) = build(
+        db.backend,
+        Query::select()
+            .columns([Events::Status, Events::Detail, Events::At])
+            .from(Events::Table)
+            .and_where(Expr::col(Events::Name).eq(name))
+            .and_where(Expr::col(Events::Language).eq(language))
+            .order_by(Events::At, Order::Asc)
+            .order_by(Events::Id, Order::Asc)
+            .to_owned(),
+    );
+    let rows = bind_values(sqlx::query(&sql), values)
+        .fetch_all(&db.pool)
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(Event {
+                status: row.get_text("status")?,
+                detail: row.get_text_opt("detail")?,
+                at: row.get_text("at")?,
+            })
+        })
+        .collect::<Result<_, sqlx::Error>>()
+        .map_err(Into::into)
+}
 
 /// Every mirrored template, by name then language.
 pub async fn list(db: &Db) -> Result<Vec<Template>, WhatsAppError> {
@@ -338,21 +462,30 @@ pub(crate) async fn store(db: &Db, template: &Value, at: &str) -> Result<(), Wha
         .cloned()
         .unwrap_or_else(|| Value::Array(Vec::new()))
         .to_string();
+    let status = text("status").to_ascii_uppercase();
     let existing = named(db, &name, &language).await?;
+    if existing.as_ref().is_none_or(|row| row.status != status) {
+        let reason = text("rejected_reason");
+        let reason = (reason != "NONE").then_some(reason.as_str());
+        record(db, &name, &language, &status, reason, at).await?;
+    }
     let (sql, values) = match existing {
-        Some(row) => build(
-            db.backend,
-            Query::update()
+        Some(row) => {
+            let mut update = Query::update();
+            update
                 .table(Templates::Table)
                 .value(Templates::WaId, text("id"))
                 .value(Templates::Category, text("category").to_ascii_uppercase())
-                .value(Templates::Status, text("status").to_ascii_uppercase())
+                .value(Templates::Status, status.clone())
                 .value(Templates::RejectedReason, text("rejected_reason"))
                 .value(Templates::Components, components)
                 .value(Templates::SyncedAt, at)
-                .and_where(Expr::col(Templates::Id).eq(row.id))
-                .to_owned(),
-        ),
+                .and_where(Expr::col(Templates::Id).eq(row.id));
+            if decided(&status) && row.status != status && row.reviewed_at.is_none() {
+                update.value(Templates::ReviewedAt, at);
+            }
+            build(db.backend, update.to_owned())
+        }
         None => build(
             db.backend,
             Query::insert()
@@ -395,23 +528,38 @@ pub(crate) async fn set_status(
     status: &str,
     reason: Option<&str>,
 ) -> Result<(), WhatsAppError> {
-    let (sql, values) = build(
-        db.backend,
-        Query::update()
-            .table(Templates::Table)
-            .value(Templates::Status, status.to_ascii_uppercase())
-            .value(Templates::RejectedReason, reason.unwrap_or_default())
-            .value(Templates::SyncedAt, now())
-            .and_where(Expr::col(Templates::Name).eq(name))
-            .and_where(
-                Expr::col(Templates::Language)
-                    .is_in([language.replace('-', "_"), language.to_string()]),
-            )
-            .to_owned(),
-    );
-    bind_values(sqlx::query(&sql), values)
-        .execute(&db.pool)
-        .await?;
+    let status = status.to_ascii_uppercase();
+    let at = now();
+    let languages = [language.replace('-', "_"), language.to_string()];
+    let mut rows = Vec::new();
+    for language in &languages {
+        if let Some(row) = named(db, name, language).await? {
+            if !rows.iter().any(|r: &Template| r.id == row.id) {
+                rows.push(row);
+            }
+        }
+    }
+    for row in rows {
+        if row.status != status {
+            record(db, &row.name, &row.language, &status, reason, &at).await?;
+        }
+        let (sql, values) = {
+            let mut update = Query::update();
+            update
+                .table(Templates::Table)
+                .value(Templates::Status, status.clone())
+                .value(Templates::RejectedReason, reason.unwrap_or_default())
+                .value(Templates::SyncedAt, at.clone())
+                .and_where(Expr::col(Templates::Id).eq(row.id));
+            if decided(&status) && row.status != status && row.reviewed_at.is_none() {
+                update.value(Templates::ReviewedAt, at.clone());
+            }
+            build(db.backend, update.to_owned())
+        };
+        bind_values(sqlx::query(&sql), values)
+            .execute(&db.pool)
+            .await?;
+    }
     Ok(())
 }
 
@@ -461,12 +609,17 @@ pub async fn sync(db: &Db, crypt: &Crypt) -> Result<usize, WhatsAppError> {
         Query::delete()
             .from_table(Templates::Table)
             .and_where(Expr::col(Templates::SyncedAt).ne(at.as_str()))
+            .and_where(Expr::col(Templates::WaId).ne(""))
             .to_owned(),
     );
     bind_values(sqlx::query(&sql), values)
         .execute(&db.pool)
         .await?;
     account.used().await;
+    // Meta answered for the account, so the setup works: seeded templates a
+    // switch of account dropped come back, and the held ones may go for review.
+    crate::seeds::plant(db, true).await?;
+    crate::seeds::promote(db).await?;
     Ok(count)
 }
 
@@ -506,10 +659,13 @@ impl Draft {
             rejected_reason: None,
             components: self.components(),
             synced_at: String::new(),
+            source: None,
+            submitted_at: None,
+            reviewed_at: None,
         }
     }
 
-    fn components(&self) -> Value {
+    pub(crate) fn components(&self) -> Value {
         let mut components = Vec::new();
         if !self.header.trim().is_empty() {
             components.push(serde_json::json!({
@@ -612,14 +768,77 @@ pub async fn submit(db: &Db, crypt: &Crypt, draft: &Draft) -> Result<(), WhatsAp
     if let Some((_, problem)) = draft.problems().into_iter().next() {
         return Err(WhatsAppError::Refused(problem));
     }
+    send_for_review(
+        db,
+        crypt,
+        draft.name.trim(),
+        draft.language.trim(),
+        &draft.category.to_ascii_uppercase(),
+        draft.components(),
+    )
+    .await
+}
+
+/// Sends a template held here, seeded or waiting, to Meta for review.
+pub async fn submit_held(db: &Db, crypt: &Crypt, id: i64) -> Result<(), WhatsAppError> {
+    let template = find(db, id)
+        .await?
+        .ok_or_else(|| WhatsAppError::Refused("No such template.".to_string()))?;
+    if template.status != READY {
+        return Err(WhatsAppError::Refused(match template.status.as_str() {
+            WAITING => "Set up the WhatsApp credential and test its connection first.".to_string(),
+            _ => "Meta already has this template.".to_string(),
+        }));
+    }
+    send_for_review(
+        db,
+        crypt,
+        &template.name,
+        &template.language,
+        &template.category,
+        template.components.clone(),
+    )
+    .await
+}
+
+/// Sends every template that is ready; returns how many Meta took and the
+/// first refusal.
+pub async fn submit_ready(
+    db: &Db,
+    crypt: &Crypt,
+) -> Result<(usize, Option<String>), WhatsAppError> {
+    let mut taken = 0;
+    let mut refused = None;
+    for template in list(db).await?.into_iter().filter(|t| t.status == READY) {
+        match submit_held(db, crypt, template.id).await {
+            Ok(()) => taken += 1,
+            Err(WhatsAppError::Store(e)) => return Err(WhatsAppError::Store(e)),
+            Err(e) => {
+                refused.get_or_insert_with(|| format!("{}: {e}", template.name));
+            }
+        }
+    }
+    Ok((taken, refused))
+}
+
+/// The call that puts a template in Meta's review, and its record here.
+async fn send_for_review(
+    db: &Db,
+    crypt: &Crypt,
+    name: &str,
+    language: &str,
+    category: &str,
+    components: Value,
+) -> Result<(), WhatsAppError> {
     let account = Account::lease(db, crypt).await?;
     let request = serde_json::json!({
-        "name": draft.name.trim(),
-        "language": draft.language.trim(),
-        "category": draft.category.to_ascii_uppercase(),
-        "components": draft.components(),
+        "name": name,
+        "language": language,
+        "category": category,
+        "components": components,
     });
     let path = format!("{}/message_templates", account.business_account_id);
+    let at = now();
     match account.call(Method::Post, &path, Some(request)).await {
         Ok(answer) => {
             let text = |key: &str, otherwise: &str| {
@@ -629,19 +848,33 @@ pub async fn submit(db: &Db, crypt: &Crypt, draft: &Draft) -> Result<(), WhatsAp
                     .unwrap_or(otherwise)
                     .to_string()
             };
+            record(db, name, language, SUBMITTED, None, &at).await?;
             let mirrored = serde_json::json!({
                 "id": text("id", ""),
-                "name": draft.name.trim(),
-                "language": draft.language.trim(),
-                "category": text("category", &draft.category),
+                "name": name,
+                "language": language,
+                "category": text("category", category),
                 "status": text("status", "PENDING"),
-                "components": draft.components(),
+                "components": components,
             });
-            store(db, &mirrored, &now()).await?;
+            store(db, &mirrored, &at).await?;
+            let (sql, values) = build(
+                db.backend,
+                Query::update()
+                    .table(Templates::Table)
+                    .value(Templates::SubmittedAt, at.as_str())
+                    .and_where(Expr::col(Templates::Name).eq(name))
+                    .and_where(Expr::col(Templates::Language).eq(language))
+                    .to_owned(),
+            );
+            bind_values(sqlx::query(&sql), values)
+                .execute(&db.pool)
+                .await?;
             account.used().await;
             Ok(())
         }
         Err(e) => {
+            record(db, name, language, NOT_TAKEN, Some(&e.message), &at).await?;
             account.failed(&e).await;
             Err(e.into())
         }
@@ -651,6 +884,9 @@ pub async fn submit(db: &Db, crypt: &Crypt, draft: &Draft) -> Result<(), WhatsAp
 /// Deletes a template at Meta, in the one language of this row, and drops it
 /// from the mirror.
 pub async fn delete(db: &Db, crypt: &Crypt, template: &Template) -> Result<(), WhatsAppError> {
+    if template.held() {
+        return drop_row(db, template.id).await;
+    }
     let account = Account::lease(db, crypt).await?;
     let path = format!(
         "{}/message_templates?hsm_id={}&name={}",
@@ -660,17 +896,22 @@ pub async fn delete(db: &Db, crypt: &Crypt, template: &Template) -> Result<(), W
         account.failed(&e).await;
         return Err(e.into());
     }
+    drop_row(db, template.id).await?;
+    account.used().await;
+    Ok(())
+}
+
+async fn drop_row(db: &Db, id: i64) -> Result<(), WhatsAppError> {
     let (sql, values) = build(
         db.backend,
         Query::delete()
             .from_table(Templates::Table)
-            .and_where(Expr::col(Templates::Id).eq(template.id))
+            .and_where(Expr::col(Templates::Id).eq(id))
             .to_owned(),
     );
     bind_values(sqlx::query(&sql), values)
         .execute(&db.pool)
         .await?;
-    account.used().await;
     Ok(())
 }
 
@@ -698,6 +939,26 @@ impl Account {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_review_is_timed_from_submission_to_decision() {
+        assert_eq!(
+            template().review_took(),
+            Some(chrono::Duration::minutes(192))
+        );
+        assert_eq!(
+            crate::view::span(chrono::Duration::minutes(192)),
+            "3 h 12 min"
+        );
+        assert_eq!(
+            crate::view::span(chrono::Duration::minutes(3000)),
+            "2 d 2 h"
+        );
+        assert!(
+            template().in_review_for().is_none(),
+            "decided, so not in review"
+        );
+    }
+
     fn template() -> Template {
         Template {
             id: 1,
@@ -717,6 +978,9 @@ mod tests {
                 ] }
             ]),
             synced_at: String::new(),
+            source: None,
+            submitted_at: Some("2026-12-01T10:00:00Z".into()),
+            reviewed_at: Some("2026-12-01T13:12:00Z".into()),
         }
     }
 

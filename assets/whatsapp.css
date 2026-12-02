@@ -2,7 +2,7 @@
    head, and the editor beside its preview. */
 .wa-split{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:24px;align-items:start}
 .wa-split__side{position:sticky;top:16px;min-width:0}
-.wa-split__main{display:grid;gap:16px;min-width:0}
+.wa-split__main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
 .wa-split__main>.lat-card,.wa-split__side>.lat-card{margin:0}
 @media (max-width:1100px){.wa-split{grid-template-columns:minmax(0,1fr)}.wa-split__side{position:static;order:-1}}
 
@@ -73,3 +73,6 @@
 .wa-pair{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:0 20px}
 @media (max-width:640px){.wa-pair{grid-template-columns:minmax(0,1fr)}}
 .wa-vars td:first-child{width:1%;white-space:nowrap}
+.wa-name__status{display:none}
+.wa-when{white-space:nowrap}
+@media (max-width:640px){.wa-name__status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1,4px);margin-top:4px}.wa-name__status .wa-sub{min-width:0}}

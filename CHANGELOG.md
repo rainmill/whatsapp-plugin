@@ -13,3 +13,4 @@ bump is breaking and a patch is additive.
 - Test connection on a WhatsApp credential's page tries it against Meta with reads alone: the token and its permissions, the app secret, the account, the phone number, the delivery subscription and the app's webhook. It offers Subscribe the app when no app receives the account's deliveries.
 - The Templates screens draw a message as a phone shows it, count each template's sent, delivered, read, failed and charged messages, and filter by name, category and status. New template previews as it is typed and takes one sample a value.
 - A credential's own webhook address: Subscribe the app has Meta deliver that account's reports there, for a Meta app whose webhook belongs to another application.
+- Templates are tracked from submission to Meta's decision, with each status kept and the review time shown. A plugin seeds its templates with `Seed`; they wait for a working credential, then go for review with Submit for approval.

@@ -85,14 +85,43 @@ fn status_text(status: &str) -> Text {
         "DISABLED" => t!("Disabled"),
         "IN_APPEAL" => t!("In appeal"),
         "PENDING_DELETION" => t!("Being deleted"),
+        templates::WAITING => t!("Waiting for setup"),
+        templates::READY => t!("Ready to submit"),
+        templates::SUBMITTED => t!("Submitted"),
+        templates::NOT_TAKEN => t!("Not taken by Meta"),
         other => Text::dynamic(other.to_string()),
     }
+}
+
+/// When a template went for review and how long Meta took, as a line under
+/// its status.
+fn review_line(shell: &Shell, template: &Template) -> String {
+    let line = if let Some(took) = template.review_took() {
+        let took = view::span(took);
+        shell.tt(&if template.approved() {
+            t!("Approved in {took}", took = took)
+        } else {
+            t!("Decided in {took}", took = took)
+        })
+    } else if let Some(waited) = template.in_review_for() {
+        shell.tt(&t!("In review for {took}", took = view::span(waited)))
+    } else if template.status == templates::WAITING {
+        shell.t("Test the credential's connection to submit it")
+    } else {
+        return String::new();
+    };
+    format!(r#"<span class="wa-sub">{}</span>"#, escape(&line))
 }
 
 fn status_tone(status: &str) -> &'static str {
     match status {
         "APPROVED" => "ok",
-        "PENDING" | "IN_APPEAL" | "DRAFT" => "wait",
+        "PENDING"
+        | "IN_APPEAL"
+        | "DRAFT"
+        | templates::WAITING
+        | templates::READY
+        | templates::SUBMITTED => "wait",
         _ => "bad",
     }
 }
@@ -116,6 +145,7 @@ impl Screen for Templates {
     fn mount(&self, ctx: &RouteCtx) -> Router {
         let (index_cx, sync_cx, show_cx) = (ctx.clone(), ctx.clone(), ctx.clone());
         let (new_cx, write_cx, delete_cx) = (ctx.clone(), ctx.clone(), ctx.clone());
+        let (ready_cx, submit_cx) = (ctx.clone(), ctx.clone());
         Router::new()
             .route(
                 "/new",
@@ -151,6 +181,27 @@ impl Screen for Templates {
                           Query(query): Query<HashMap<String, String>>| {
                         let ctx = index_cx.clone();
                         async move { index(&ctx, shell, query).await }
+                    },
+                ),
+            )
+            .route(
+                "/submit-ready",
+                post(
+                    move |Extension(user): Extension<AuthenticatedUser>,
+                          Extension(session): Extension<SessionHandle>| {
+                        let ctx = ready_cx.clone();
+                        async move { submit_ready(&ctx, user, session).await }
+                    },
+                ),
+            )
+            .route(
+                "/{id}/submit",
+                post(
+                    move |Path(id): Path<i64>,
+                          Extension(user): Extension<AuthenticatedUser>,
+                          Extension(session): Extension<SessionHandle>| {
+                        let ctx = submit_cx.clone();
+                        async move { submit_one(&ctx, user, session, id).await }
                     },
                 ),
             )
@@ -240,7 +291,15 @@ async fn index(ctx: &RouteCtx, shell: Shell, query: HashMap<String, String>) -> 
             statuses = options(
                 &status,
                 "Every status",
-                &["APPROVED", "PENDING", "REJECTED", "PAUSED", "DISABLED"]
+                &[
+                    "APPROVED",
+                    "PENDING",
+                    "REJECTED",
+                    "PAUSED",
+                    "DISABLED",
+                    templates::WAITING,
+                    templates::READY,
+                ]
                     .map(|s| (s, status_text(s))),
             ),
             apply = escape(&shell.t("Filter")),
@@ -259,7 +318,7 @@ async fn index(ctx: &RouteCtx, shell: Shell, query: HashMap<String, String>) -> 
                 }
             };
             rows.push_str(&format!(
-                r#"<tr><td><div class="wa-name">{tile}<div><a href="{href}">{name}</a><span class="wa-snippet">{snippet}</span></div></div></td><td>{category}<span class="wa-sub">{language}</span></td><td>{status}{reason}</td><td class="wa-num">{sent}</td><td class="wa-num">{delivered}</td><td class="wa-num">{read}</td><td class="wa-num">{failed}</td><td class="wa-num">{charged}</td></tr>"#,
+                r#"<tr><td><div class="wa-name">{tile}<div><a href="{href}">{name}</a><span class="wa-snippet">{snippet}</span><span class="wa-name__status">{status}{reason}</span></div></div></td><td>{category}<span class="wa-sub">{language}</span></td><td>{status}{reason}</td><td class="wa-num">{sent}</td><td class="wa-num">{delivered}</td><td class="wa-num">{read}</td><td class="wa-num">{failed}</td><td class="wa-num">{charged}</td></tr>"#,
                 tile = view::tile(&shell, &template.category, true),
                 href = escape(&ctx.url(&template.id.to_string())),
                 name = escape(&template.name),
@@ -271,7 +330,7 @@ async fn index(ctx: &RouteCtx, shell: Shell, query: HashMap<String, String>) -> 
                     .rejected_reason
                     .as_ref()
                     .map(|r| format!(r#"<span class="wa-sub">{}</span>"#, escape(r)))
-                    .unwrap_or_default(),
+                    .unwrap_or_else(|| review_line(&shell, template)),
                 sent = number(tally.sent),
                 delivered = number(tally.delivered),
                 read = number(tally.read),
@@ -309,9 +368,20 @@ async fn index(ctx: &RouteCtx, shell: Shell, query: HashMap<String, String>) -> 
             ));
         }
     }
-    let mut actions = Button::link(t!("New template"), ctx.url("new"))
-        .primary()
-        .render(&shell);
+    let ready = all.iter().filter(|t| t.status == templates::READY).count();
+    let mut actions = Markup::empty();
+    if ready > 0 {
+        actions.push(
+            Button::post(
+                t!("Submit {n} for approval", n = ready as i64),
+                ctx.url("submit-ready"),
+            )
+            .icon("send")
+            .primary()
+            .render(&shell),
+        );
+    }
+    actions.push(Button::link(t!("New template"), ctx.url("new")).render(&shell));
     actions.push(
         Button::post(t!("Sync now"), ctx.url("sync"))
             .icon("refresh-cw")
@@ -370,6 +440,9 @@ async fn show(ctx: &RouteCtx, shell: Shell, id: i64, written: bool) -> Response 
         .copied()
         .unwrap_or_default();
     let recent = messages::recent(ctx.db(), &template.name, &template.language, 10)
+        .await
+        .unwrap_or_default();
+    let history = templates::history(ctx.db(), &template.name, &template.language)
         .await
         .unwrap_or_default();
     let sep = r#"<span class="wa-meta__sep">·</span>"#;
@@ -513,15 +586,58 @@ async fn show(ctx: &RouteCtx, shell: Shell, id: i64, written: bool) -> Response 
             escape(&shell.t("State")),
         ));
     }
+    if !history.is_empty() {
+        let mut rows = String::new();
+        for event in history.iter().rev() {
+            rows.push_str(&format!(
+                r#"<tr><td class="wa-when">{}</td><td>{}</td><td>{}</td></tr>"#,
+                escape(&shell.datetime(&event.at)),
+                status_badge(&shell, &event.status),
+                event.detail.as_deref().map(escape).unwrap_or_default(),
+            ));
+        }
+        let took = template
+            .review_took()
+            .map(|took| {
+                format!(
+                    r#"<p class="lat-note">{}</p>"#,
+                    escape(&shell.tt(&t!("Meta took {took} to decide.", took = view::span(took))))
+                )
+            })
+            .unwrap_or_default();
+        main.push_str(&format!(
+            r#"<div class="lat-card"><h2 class="lat-section-title">{}</h2>{took}<div class="lat-tablewrap"><table class="lat-table"><thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>{rows}</tbody></table></div></div>"#,
+            escape(&shell.t("History")),
+            escape(&shell.t("When")),
+            escape(&shell.t("Status")),
+            escape(&shell.t("Note")),
+        ));
+    }
     let body = format!(
         r#"{head}{reason}<div class="wa-split"><div class="wa-split__main">{main}</div><div class="wa-split__side">{side}</div></div>"#
     );
-    let remove = Button::post(t!("Delete at Meta"), ctx.url(&format!("{id}/delete")))
-        .danger()
-        .confirm(t!(
-            "Delete this template at Meta? Its name cannot be used again for 30 days."
-        ))
-        .render(&shell);
+    let mut remove = Markup::empty();
+    if template.status == templates::READY {
+        remove.push(
+            Button::post(t!("Submit for approval"), ctx.url(&format!("{id}/submit")))
+                .icon("send")
+                .primary()
+                .render(&shell),
+        );
+    }
+    remove.push(if template.held() {
+        Button::post(t!("Remove"), ctx.url(&format!("{id}/delete")))
+            .danger()
+            .confirm(t!("Remove this template? Meta has not seen it."))
+            .render(&shell)
+    } else {
+        Button::post(t!("Delete at Meta"), ctx.url(&format!("{id}/delete")))
+            .danger()
+            .confirm(t!(
+                "Delete this template at Meta? Its name cannot be used again for 30 days."
+            ))
+            .render(&shell)
+    });
     shell.page_with(
         PageHead::new(Text::dynamic(template.name.clone()))
             .back(t!("Message templates"), ctx.url(""))
@@ -1130,4 +1246,61 @@ async fn delete(
             Redirect::to(&ctx.url(&id.to_string())).into_response()
         }
     }
+}
+
+async fn submit_one(
+    ctx: &RouteCtx,
+    user: AuthenticatedUser,
+    session: SessionHandle,
+    id: i64,
+) -> Response {
+    match templates::submit_held(ctx.db(), ctx.crypt(), id).await {
+        Ok(()) => {
+            ctx.audit(
+                &user,
+                "rainmill.whatsapp.template.submit",
+                Some("whatsapp_templates"),
+                Some(&id.to_string()),
+                None,
+                None,
+            )
+            .await;
+            session.push_flash(FlashLevel::Success, t!("Sent to Meta for review."));
+        }
+        Err(e) => session.push_flash(
+            FlashLevel::Error,
+            Text::dynamic(format!("Meta did not take the template: {e}")),
+        ),
+    }
+    Redirect::to(&ctx.url(&id.to_string())).into_response()
+}
+
+async fn submit_ready(ctx: &RouteCtx, user: AuthenticatedUser, session: SessionHandle) -> Response {
+    match templates::submit_ready(ctx.db(), ctx.crypt()).await {
+        Ok((taken, refused)) => {
+            ctx.audit(
+                &user,
+                "rainmill.whatsapp.templates.submit",
+                Some("whatsapp_templates"),
+                None,
+                None,
+                Some(&taken.to_string()),
+            )
+            .await;
+            if taken > 0 {
+                session.push_flash(
+                    FlashLevel::Success,
+                    t!("Sent {n} templates to Meta for review.", n = taken as i64),
+                );
+            }
+            if let Some(refused) = refused {
+                session.push_flash(
+                    FlashLevel::Error,
+                    Text::dynamic(format!("Meta did not take {refused}")),
+                );
+            }
+        }
+        Err(e) => return failure(e),
+    }
+    Redirect::to(&ctx.url("")).into_response()
 }

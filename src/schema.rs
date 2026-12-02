@@ -19,6 +19,26 @@ pub(crate) enum WhatsappTemplates {
     /// The components as Meta returns them, a JSON array.
     Components,
     SyncedAt,
+    /// The module that seeded it, when one did.
+    Source,
+    /// When it was sent to Meta for review.
+    SubmittedAt,
+    /// When Meta approved or rejected it.
+    ReviewedAt,
+}
+
+/// Every status a template passed through, kept by name and language so the
+/// history outlives a sync that drops the row.
+#[derive(Iden)]
+pub(crate) enum WhatsappTemplateEvents {
+    Table,
+    Id,
+    Name,
+    Language,
+    Status,
+    /// Meta's reason or the refusal, when there was one.
+    Detail,
+    At,
 }
 
 /// A message this application sent, and what became of it.
