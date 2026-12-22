@@ -120,15 +120,19 @@ pub fn module() -> Box<dyn Module> {
 /// The plugin as a Laterite module.
 pub struct WhatsAppModule;
 
+/// What `plugin.yaml` declares: the id, the name and what the plugin needs.
+fn manifest() -> &'static laterite_core::manifest::Manifest {
+    laterite_core::manifest!()
+}
+
 #[laterite_core::strata::async_trait]
 impl Module for WhatsAppModule {
     fn id(&self) -> ModuleId {
-        ModuleId::new(migrations::MODULE_ID)
+        manifest().id()
     }
 
-    fn requires(&self) -> &'static [ModuleId] {
-        const REQUIRES: &[ModuleId] = &[ModuleId::new("rainmill.vault")];
-        REQUIRES
+    fn manifest(&self) -> Option<&'static laterite_core::manifest::Manifest> {
+        Some(manifest())
     }
 
     fn migrations(&self) -> MigrationSet {

@@ -1,0 +1,9 @@
+code: rainmill.whatsapp
+name: WhatsApp
+description: WhatsApp Business message templates previewed in the admin, template messages sent through the queue, and every message logged with its delivery state.
+author: Rainmill
+icon: send
+homepage: https://github.com/rainmill/whatsapp-plugin
+license: MIT OR Apache-2.0
+requires:
+  plugins: [rainmill.vault]

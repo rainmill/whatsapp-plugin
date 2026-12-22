@@ -52,7 +52,7 @@ fn order_ready() -> Draft {
 async fn boot(db: &Db) {
     let mut registry = Registry::new();
     registry.set_owner(WhatsAppModule.id());
-    WhatsAppModule.register(&mut registry);
+    laterite_admin::manifest::register(&WhatsAppModule, &mut registry);
     registry.add(Seed::new("acme.shop", order_ready()));
     // A seed Meta would refuse is left out rather than held.
     registry.add(Seed::new(

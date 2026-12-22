@@ -117,7 +117,7 @@ async fn setup() -> (
 
     let mut registry = Registry::new();
     registry.set_owner(WhatsAppModule.id());
-    WhatsAppModule.register(&mut registry);
+    laterite_admin::manifest::register(&WhatsAppModule, &mut registry);
     let queue = Queue::inline(
         registry.take::<JobReg>(),
         Services {
