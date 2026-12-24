@@ -7,3 +7,18 @@ homepage: https://github.com/rainmill/whatsapp-plugin
 license: MIT OR Apache-2.0
 requires:
   plugins: [rainmill.vault]
+permissions:
+  rainmill.whatsapp.templates:
+    label: Manage message templates
+    roles: [admin]
+  rainmill.whatsapp.messages:
+    label: Read the message log
+    roles: [admin]
+navigation:
+  rainmill.whatsapp:
+    label: WhatsApp
+    icon: send
+    description: Message templates, what was sent and what became of it.
+    slot: system
+    order: 19
+    in_settings: System

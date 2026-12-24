@@ -17,7 +17,7 @@ use laterite_admin::html::Markup;
 use laterite_admin::routes::{RouteCtx, Screen, ScreenReg};
 use laterite_admin::ui::Button;
 use laterite_admin::{
-    AdminRegistry, AuthenticatedUser, FlashLevel, PageHead, Permission, SessionHandle, Shell,
+    AdminRegistry, AuthenticatedUser, FlashLevel, PageHead, SessionHandle, Shell,
 };
 use laterite_core::{t, Registry, Text};
 
@@ -28,27 +28,8 @@ use crate::{view, WhatsAppError, MESSAGES, TEMPLATES};
 const SECTION: &str = "rainmill.whatsapp";
 
 pub(crate) fn register(registry: &mut Registry) {
-    let group = || t!("WhatsApp");
-    registry.add_permission(
-        Permission::new(TEMPLATES, t!("Manage message templates"), group())
-            .roles([laterite_admin::ROLE_ADMIN]),
-    );
-    registry.add_permission(
-        Permission::new(MESSAGES, t!("Read the message log"), group())
-            .roles([laterite_admin::ROLE_ADMIN]),
-    );
     registry.add_asset(view::CSS, view::css());
     registry.add_asset(view::JS, view::js());
-    registry.add_nav(
-        laterite_admin::nav::NavItem::section(SECTION, t!("WhatsApp"))
-            .icon("send")
-            .description(t!(
-                "Message templates, what was sent and what became of it."
-            ))
-            .slot(laterite_core::arrange::slot::SYSTEM)
-            .order(19)
-            .in_settings(t!("System")),
-    );
     registry.add_screen(
         ScreenReg::new("/templates", TEMPLATES, Arc::new(Templates))
             .in_menu(t!("Templates"))
