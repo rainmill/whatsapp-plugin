@@ -10,9 +10,9 @@ publish = false
 [dependencies]
 # Laterite crates are version-only so this manifest is location-independent
 # (identical whether dev-symlinked under an app's plugins/ tree or vendored).
-laterite-core = "0.12"
+laterite-core = "0.13"
 # The Templates and Messages screens, the charts and the audit log.
-laterite-admin = "0.12"
+laterite-admin = "0.13"
 # Holds the access token and counts each message against its category.
 rainmill-vault = "0.1"
 # Calls the Graph API.
@@ -28,10 +28,10 @@ tracing = "0.1"
 
 [build-dependencies]
 # Embeds plugin.yaml, the version history and descriptors/, and checks the layout.
-laterite-core = "0.12"
+laterite-core = "0.13"
 
 [dev-dependencies]
-laterite-core = { version = "0.12", features = ["sqlite", "postgres", "testing"] }
-laterite-auth = "0.12"
+laterite-core = { version = "0.13", features = ["sqlite", "postgres", "testing"] }
+laterite-auth = "0.13"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
