@@ -299,7 +299,10 @@ async fn index(ctx: &RouteCtx, shell: Shell, query: HashMap<String, String>) -> 
                 }
             };
             rows.push_str(&format!(
-                r#"<tr><td><div class="wa-name">{tile}<div><a href="{href}">{name}</a><span class="wa-snippet">{snippet}</span><span class="wa-name__status">{status}{reason}</span></div></div></td><td>{category}<span class="wa-sub">{language}</span></td><td>{status}{reason}</td><td class="wa-num">{sent}</td><td class="wa-num">{delivered}</td><td class="wa-num">{read}</td><td class="wa-num">{failed}</td><td class="wa-num">{charged}</td></tr>"#,
+                r#"<tr><td><div class="wa-name">{tile}<div><a href="{href}">{name}</a><span class="wa-snippet">{snippet}</span><span class="wa-name__status">{status}{reason}</span></div></div></td><td>{category}<span class="wa-sub">{language}</span></td><td>{status}{reason}</td><td class="wa-num">{sent}</td><td class="wa-num">{delivered}</td><td class="wa-num">{read}</td><td class="wa-num">{failed}</td><td class="wa-num">{charged}</td>{open}</tr>"#,
+                open = laterite_admin::ui::RowActions::view(ctx.url(&template.id.to_string()))
+                    .render(&shell)
+                    .into_string(),
                 tile = view::tile(&shell, &template.category, true),
                 href = escape(&ctx.url(&template.id.to_string())),
                 name = escape(&template.name),
@@ -333,7 +336,7 @@ async fn index(ctx: &RouteCtx, shell: Shell, query: HashMap<String, String>) -> 
                 )
             };
             body.push_str(&format!(
-                r#"<div class="lat-tablewrap"><table class="lat-table wa-list"><thead><tr>{}{}{}{}{}{}{}{}</tr></thead><tbody>{rows}</tbody></table></div><p class="lat-note">{}</p>"#,
+                r#"<div class="lat-tablewrap"><table class="lat-table wa-list"><thead><tr>{}{}{}{}{}{}{}{}<th></th></tr></thead><tbody>{rows}</tbody></table></div><p class="lat-note">{}</p>"#,
                 head("Template", false),
                 head("Category", false),
                 head("Status", false),
