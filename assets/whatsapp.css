@@ -22,7 +22,7 @@
 .wa-pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .wa-pill[data-tone="ok"]{color:var(--success);background:var(--success-subtle);border-color:transparent}
 .wa-pill[data-tone="bad"]{color:var(--danger-700);background:var(--danger-subtle);border-color:transparent}
-.wa-pill[data-tone="wait"]{color:var(--ochre-500,#a16207)}
+.wa-pill[data-tone="wait"]::before{background:var(--ochre-500,#a16207)}
 
 .wa-name{display:flex;gap:10px;align-items:center;min-width:0}
 .wa-name a{font-weight:var(--fw-semibold,600);overflow-wrap:anywhere}
