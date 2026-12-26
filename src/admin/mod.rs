@@ -902,6 +902,18 @@ fn draft_from(data: &HashMap<String, String>) -> Draft {
             .filter(|line| !line.is_empty())
             .collect();
     }
+    if text("category").eq_ignore_ascii_case("AUTHENTICATION") {
+        // The wording is Meta's: only what the form's own section asks is read.
+        return Draft {
+            name: text("name"),
+            category: text("category"),
+            language: text("language"),
+            button_text: text("code_button_text"),
+            code_expiry_minutes: text("code_expiry_minutes").parse().unwrap_or(0),
+            security_note: data.contains_key("security_note"),
+            ..Draft::default()
+        };
+    }
     Draft {
         name: text("name"),
         category: text("category"),
@@ -916,6 +928,7 @@ fn draft_from(data: &HashMap<String, String>) -> Draft {
         footer: text("footer"),
         button_text: text("button_text"),
         button_url: text("button_url"),
+        ..Draft::default()
     }
 }
 
@@ -1113,6 +1126,43 @@ fn draft_page(
             ),
         ),
     );
+    let is_code = draft.is_authentication();
+    let code = section(
+        "Verification code",
+        "Meta writes an authentication template's wording: the code, then \"is your verification code.\" You choose what goes with it.",
+        format!(
+            r#"<div class="lat-field"><label class="lat-check"><input type="checkbox" name="security_note"{checked}> {note}</label></div><div class="wa-pair">{expiry}{label}</div>"#,
+            checked = if draft.security_note || !is_code { " checked" } else { "" },
+            note = escape(&shell.t("Warn the person not to share the code")),
+            expiry = field(
+                "code_expiry_minutes",
+                "Minutes the code lasts",
+                None,
+                format!(
+                    r#"<input class="lat-input" id="code_expiry_minutes" name="code_expiry_minutes" type="number" min="1" max="90" value="{}">"#,
+                    if is_code && draft.code_expiry_minutes > 0 {
+                        draft.code_expiry_minutes.to_string()
+                    } else if is_code {
+                        String::new()
+                    } else {
+                        "10".to_string()
+                    }
+                ),
+                "Shown under the message. Send the same number of minutes your application keeps the code for."
+            ),
+            label = field(
+                "code_button_text",
+                "Button label",
+                Some(25),
+                input(
+                    "code_button_text",
+                    if is_code { &draft.button_text } else { "" },
+                    r#"maxlength="25" placeholder="Copy code""#
+                ),
+                "The button copies the code. Leave blank for Meta's own label."
+            ),
+        ),
+    );
     let ready = checked && problems.is_empty();
     let mut main = String::new();
     if let Some(error) = error {
@@ -1130,7 +1180,9 @@ fn draft_page(
         ));
     }
     main.push_str(&format!(
-        r#"{naming}{content}{button}<div class="lat-form-actions" style="display:flex;gap:8px"><button class="lat-btn{quiet}" type="submit" name="step" value="preview">{check}</button>{submit}</div>"#,
+        r#"{naming}<div data-wa-general{general_hidden}>{content}{button}</div><div data-wa-code{code_hidden}>{code}</div><div class="lat-form-actions" style="display:flex;gap:8px"><button class="lat-btn{quiet}" type="submit" name="step" value="preview">{check}</button>{submit}</div>"#,
+        general_hidden = if is_code { " hidden" } else { "" },
+        code_hidden = if is_code { "" } else { " hidden" },
         quiet = if ready { " lat-btn--secondary" } else { " lat-btn--primary" },
         check = escape(&shell.t("Check")),
         submit = if ready {

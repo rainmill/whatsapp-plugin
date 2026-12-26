@@ -644,6 +644,12 @@ pub struct Draft {
     pub button_text: String,
     /// Where a URL button goes.
     pub button_url: String,
+    /// For an authentication template: the minutes the code lasts, shown
+    /// under the message. `0` shows none.
+    pub code_expiry_minutes: u32,
+    /// For an authentication template: whether the message warns against
+    /// sharing the code.
+    pub security_note: bool,
 }
 
 impl Draft {
@@ -665,7 +671,49 @@ impl Draft {
         }
     }
 
+    /// Whether this is an authentication template, whose wording is Meta's.
+    pub fn is_authentication(&self) -> bool {
+        self.category.eq_ignore_ascii_case("AUTHENTICATION")
+    }
+
+    /// An authentication template's parts. The wording is Meta's own, kept
+    /// here so the template previews and counts its values before Meta has
+    /// seen it; [`for_meta`] strips it again on the way out.
+    fn code_components(&self) -> Value {
+        let mut body = "*{{1}}* is your verification code.".to_string();
+        if self.security_note {
+            body.push_str(" For your security, do not share this code.");
+        }
+        let mut components = vec![serde_json::json!({
+            "type": "BODY",
+            "text": body,
+            "add_security_recommendation": self.security_note,
+            "example": { "body_text": [["482913"]] },
+        })];
+        if self.code_expiry_minutes > 0 {
+            components.push(serde_json::json!({
+                "type": "FOOTER",
+                "text": format!("This code expires in {} minutes.", self.code_expiry_minutes),
+                "code_expiration_minutes": self.code_expiry_minutes,
+            }));
+        }
+        let label = match self.button_text.trim() {
+            "" => "Copy code",
+            label => label,
+        };
+        components.push(serde_json::json!({ "type": "BUTTONS", "buttons": [{
+            "type": "URL",
+            "otp_type": "COPY_CODE",
+            "text": label,
+            "url": "https://www.whatsapp.com/otp/code/?otp_type=COPY_CODE&code=otp{{1}}",
+        }] }));
+        Value::Array(components)
+    }
+
     pub(crate) fn components(&self) -> Value {
+        if self.is_authentication() {
+            return self.code_components();
+        }
         let mut components = Vec::new();
         if !self.header.trim().is_empty() {
             components.push(serde_json::json!({
@@ -714,6 +762,21 @@ impl Draft {
         }
         if self.language.trim().is_empty() {
             add("language", "Give the language code, such as en.");
+        }
+        if self.is_authentication() {
+            if self.code_expiry_minutes > 90 {
+                add(
+                    "code_expiry_minutes",
+                    "A code lasts 1 to 90 minutes, or leave it out.",
+                );
+            }
+            if self.button_text.chars().count() > 25 {
+                add(
+                    "code_button_text",
+                    "A button's label is at most 25 characters.",
+                );
+            }
+            return problems;
         }
         if self.header.chars().count() > 60 {
             add("header", "A header is at most 60 characters.");
@@ -821,6 +884,48 @@ pub async fn submit_ready(
     Ok((taken, refused))
 }
 
+/// The components as Meta takes them at submission. An authentication
+/// template is sent without wording: its body, footer and button are named
+/// by their properties alone, and Meta writes the text.
+pub fn for_meta(category: &str, components: &Value) -> Value {
+    if !category.eq_ignore_ascii_case("AUTHENTICATION") {
+        return components.clone();
+    }
+    let kind = |c: &Value| {
+        c.get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_ascii_uppercase()
+    };
+    let parts = components.as_array().cloned().unwrap_or_default();
+    Value::Array(
+        parts
+            .iter()
+            .filter_map(|c| {
+                match kind(c).as_str() {
+                "BODY" => Some(serde_json::json!({
+                    "type": "BODY",
+                    "add_security_recommendation": c
+                        .get("add_security_recommendation")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                })),
+                "FOOTER" => c.get("code_expiration_minutes").map(|minutes| {
+                    serde_json::json!({ "type": "FOOTER", "code_expiration_minutes": minutes })
+                }),
+                "BUTTONS" => {
+                    let label = c["buttons"][0]["text"].as_str().unwrap_or("Copy code");
+                    Some(serde_json::json!({ "type": "BUTTONS", "buttons": [{
+                        "type": "OTP", "otp_type": "COPY_CODE", "text": label,
+                    }] }))
+                }
+                _ => None,
+            }
+            })
+            .collect(),
+    )
+}
+
 /// The call that puts a template in Meta's review, and its record here.
 async fn send_for_review(
     db: &Db,
@@ -835,7 +940,7 @@ async fn send_for_review(
         "name": name,
         "language": language,
         "category": category,
-        "components": components,
+        "components": for_meta(category, &components),
     });
     let path = format!("{}/message_templates", account.business_account_id);
     let at = now();

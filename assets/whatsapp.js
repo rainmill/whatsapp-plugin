@@ -76,6 +76,15 @@
     var text = body.value.trim();
     var footer = value('footer').trim();
     var button = value('button_text').trim();
+    var kind = form.querySelector('[name="category"]');
+    if (kind && kind.value === 'AUTHENTICATION') {
+      var note = form.querySelector('[name="security_note"]');
+      var minutes = parseInt(value('code_expiry_minutes'), 10);
+      header = '';
+      text = '*{{1}}* is your verification code.' + (note && note.checked ? ' For your security, do not share this code.' : '');
+      footer = minutes > 0 ? 'This code expires in ' + minutes + ' minutes.' : '';
+      button = value('code_button_text').trim() || 'Copy code';
+    }
     var html = '<div class="wa-bubble"><div class="wa-bubble__text">';
     if (header) html += '<div class="wa-bubble__header">' + escape(header) + '</div>';
     html += text
@@ -120,6 +129,24 @@
   }
   form.addEventListener('input', refresh);
   refresh();
+
+  // An authentication template's wording is Meta's: its own section takes the
+  // place of the content and button sections, and the server draws its preview.
+  var category = form.querySelector('[name="category"]');
+  var general = form.querySelector('[data-wa-general]');
+  var code = form.querySelector('[data-wa-code]');
+  function sections() {
+    var isCode = category.value === 'AUTHENTICATION';
+    general.hidden = isCode;
+    code.hidden = !isCode;
+  }
+  if (category && general && code) {
+    category.addEventListener('change', function () {
+      sections();
+      refresh();
+    });
+    sections();
+  }
 
   // Keeps the preview beside the field being typed in, where the page's own
   // scrolling does not hold it there.

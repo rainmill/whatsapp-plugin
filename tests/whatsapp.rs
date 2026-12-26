@@ -450,3 +450,39 @@ async fn a_connection_test_tries_each_part(meta: &FakeMeta) {
     assert_eq!(last.method, Method::Post);
     assert_eq!(last.path, "777/subscribed_apps");
 }
+
+#[test]
+fn an_authentication_template_is_sent_to_meta_without_wording() {
+    let draft = rainmill_whatsapp::Draft {
+        name: "acme_login_code".into(),
+        category: "AUTHENTICATION".into(),
+        language: "en".into(),
+        code_expiry_minutes: 10,
+        security_note: true,
+        ..Default::default()
+    };
+    assert!(draft.problems().is_empty());
+    // Here it reads as the phone will show it, and takes the code twice.
+    let template = draft.as_template();
+    assert_eq!(template.body_params(), 1);
+    assert!(template.button_param());
+    let shown = template.components.to_string();
+    assert!(shown.contains("is your verification code. For your security, do not share this code."));
+    assert!(shown.contains("This code expires in 10 minutes."));
+
+    let sent = rainmill_whatsapp::templates::for_meta("AUTHENTICATION", &template.components);
+    assert_eq!(
+        sent,
+        json!([
+            { "type": "BODY", "add_security_recommendation": true },
+            { "type": "FOOTER", "code_expiration_minutes": 10 },
+            { "type": "BUTTONS", "buttons": [{ "type": "OTP", "otp_type": "COPY_CODE", "text": "Copy code" }] },
+        ])
+    );
+
+    let too_long = rainmill_whatsapp::Draft {
+        code_expiry_minutes: 91,
+        ..draft
+    };
+    assert_eq!(too_long.problems()[0].0, "code_expiry_minutes");
+}

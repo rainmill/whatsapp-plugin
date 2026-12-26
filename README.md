@@ -45,6 +45,21 @@ Templates, New template: a name, a category, the message with `{{1}}`, `{{2}}` w
 
 Every template sent for review is tracked: when it went, each status Meta reported, and how long the review took. The list shows "In review for 2 h 5 min" or "Approved in 3 h 12 min" under the status, and a template's page lists its history.
 
+### A verification code
+
+```rust
+Draft {
+    name: "acme_login_code".into(),
+    category: "AUTHENTICATION".into(),
+    language: "en".into(),
+    code_expiry_minutes: 10,
+    security_note: true,
+    ..Default::default()
+}
+```
+
+Meta writes the wording of an authentication template. The draft chooses the do-not-share line, the minutes the code lasts and the copy button's label. Send it with the code as the one value and as the button's value.
+
 ## Bring templates with a plugin
 
 A plugin that sends templates registers each one as a `Seed`:
