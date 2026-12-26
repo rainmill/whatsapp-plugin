@@ -99,6 +99,23 @@ let id = send(
 
 `send` answers `WhatsAppError::Refused` and queues nothing when the number has no country code, the template is not approved, or the values do not match the template.
 
+## With Semaphore
+
+With the Semaphore plugin installed, WhatsApp is one of its drivers, `rainmill.whatsapp`; neither plugin is built against the other. Register a Semaphore template with the driver under an approved WhatsApp template's name:
+
+```rust
+register(&db, "rainmill.semaphore.code", "rainmill.whatsapp", "acme_login_code", None, "approved").await?;
+```
+
+| Semaphore | WhatsApp |
+|---|---|
+| The registration's reference | The template's name |
+| The template's language | The template's language |
+| The values, in order | The body's values, as many as the WhatsApp template takes |
+| The first value | The button's value too, where the template has a copy-code button |
+
+A message WhatsApp gives up on is marked failed in Semaphore's log.
+
 ## When Meta fails
 
 A message stays queued and is tried five times over fifteen minutes when Meta is unreachable or answers with a server error. A message Meta refuses is marked failed with Meta's code and words, shown on the Messages screen, and announced as the event `rainmill.whatsapp.message.failed` (`MessageFailed { id, reason }`), which an application listens to when it has a second channel.

@@ -17,6 +17,7 @@ pub mod migrations;
 mod schema;
 pub mod seeds;
 pub mod templates;
+pub mod text_driver;
 mod view;
 pub mod webhook;
 
@@ -140,6 +141,7 @@ impl Module for WhatsAppModule {
     }
 
     fn register(&self, registry: &mut Registry) {
+        text_driver::register(registry);
         registry.add(
             KindReg::new(KIND, t!("WhatsApp Cloud API"))
                 .category(rainmill_vault::Category::Messaging)
