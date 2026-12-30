@@ -120,7 +120,7 @@ async fn receive(ctx: &RouteCtx, headers: &HeaderMap, body: &[u8]) -> Response {
     let Ok(payload) = serde_json::from_slice::<Value>(body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match apply(ctx.db(), &payload).await {
+    match apply_announcing(ctx.db(), Some(ctx.events()), &payload).await {
         Ok(_) => StatusCode::OK.into_response(),
         // Meta retries anything but a 200, which is what a database that is
         // briefly away needs.
@@ -158,6 +158,17 @@ fn rank(state: &str) -> u8 {
 
 /// Applies a delivery's changes and returns how many it acted on.
 pub async fn apply(db: &Db, payload: &Value) -> Result<usize, sqlx::Error> {
+    apply_announcing(db, None, payload).await
+}
+
+/// [`apply`], announcing on `events` each message delivered
+/// ([`MessageDelivered`](crate::MessageDelivered)) and each Meta gave up on
+/// after taking it ([`MessageFailed`](crate::MessageFailed)).
+pub async fn apply_announcing(
+    db: &Db,
+    events: Option<&laterite_core::Events>,
+    payload: &Value,
+) -> Result<usize, sqlx::Error> {
     let mut applied = 0;
     // Gathered first: nothing lazy is held while the database is awaited.
     let mut changes: Vec<&Value> = Vec::new();
@@ -177,8 +188,22 @@ pub async fn apply(db: &Db, payload: &Value) -> Result<usize, sqlx::Error> {
                     None => Vec::new(),
                 };
                 for status in statuses {
-                    if status_update(db, status).await? {
-                        applied += 1;
+                    let Some((id, state, reason)) = status_update(db, status).await? else {
+                        continue;
+                    };
+                    applied += 1;
+                    let Some(events) = events else { continue };
+                    match state {
+                        "delivered" => events.emit(&crate::MessageDelivered { id }).await,
+                        "failed" => {
+                            events
+                                .emit(&crate::MessageFailed {
+                                    id,
+                                    reason: reason.unwrap_or_default(),
+                                })
+                                .await
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -205,13 +230,17 @@ pub async fn apply(db: &Db, payload: &Value) -> Result<usize, sqlx::Error> {
     Ok(applied)
 }
 
-/// Moves one message to the state a status reports. `false` for a message
-/// this application did not send, and for a report older than what is stored.
-async fn status_update(db: &Db, status: &Value) -> Result<bool, sqlx::Error> {
+/// Moves one message to the state a status reports, answering its id, the
+/// state it moved to and why it failed. `None` for a message this
+/// application did not send, and for a report older than what is stored.
+async fn status_update<'a>(
+    db: &Db,
+    status: &'a Value,
+) -> Result<Option<(i64, &'a str, Option<String>)>, sqlx::Error> {
     let text = |key: &str| status.get(key).and_then(Value::as_str).unwrap_or_default();
     let (wa_id, state) = (text("id"), text("status"));
     if wa_id.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let (sql, values) = build(
         db.backend,
@@ -225,11 +254,12 @@ async fn status_update(db: &Db, status: &Value) -> Result<bool, sqlx::Error> {
         .fetch_optional(&db.pool)
         .await?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let id = sqlx::Row::try_get::<i64, _>(&row, "id")?;
     let current = row.get_text("state")?;
     let at = stamp(status.get("timestamp"));
+    let mut moved: Option<(&str, Option<String>)> = None;
 
     // Built and bound in one block: the statement must not outlive it.
     let (sql, values) = {
@@ -267,6 +297,7 @@ async fn status_update(db: &Db, status: &Value) -> Result<bool, sqlx::Error> {
                     },
                     at,
                 );
+                moved = Some((state, None));
                 changed = true;
             }
             // Meta gives up on a message it had accepted.
@@ -289,19 +320,24 @@ async fn status_update(db: &Db, status: &Value) -> Result<bool, sqlx::Error> {
                     )
                     .value(Messages::ErrorText, words)
                     .value(Messages::FailedAt, at);
+                moved = Some(("failed", Some(words.to_string())));
                 changed = true;
             }
             _ => {}
         }
         if !changed {
-            return Ok(false);
+            return Ok(None);
         }
         build(db.backend, update)
     };
     bind_values(sqlx::query(&sql), values)
         .execute(&db.pool)
         .await?;
-    Ok(true)
+    // A charge alone moves nothing a listener waits for.
+    Ok(Some(match moved {
+        Some((state, reason)) => (id, state, reason),
+        None => (id, "", None),
+    }))
 }
 
 #[cfg(test)]

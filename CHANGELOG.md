@@ -16,6 +16,8 @@ bump is breaking and a patch is additive.
 - Authentication templates: New template writes one with a copy-code button, the
   minutes the code lasts and the do-not-share line; `Draft` gained
   `code_expiry_minutes` and `security_note`.
+- `MessageDelivered` is announced when Meta reports a message delivered, and
+  `MessageFailed` when it gives up on one it took; Semaphore hears both.
 - A driver for the Semaphore plugin's extension point: its templates and phone
   codes go out as WhatsApp template messages when both plugins are installed.
 - First cut. WhatsApp Business messaging for Laterite over Meta's Cloud API: the account's message templates mirrored and previewed in the admin, template messages sent through the queue with retries, templates written, previewed and submitted for review from the admin, a signed webhook that records sent, delivered, read and failed, and a Messages screen with figures and charts by outcome, category and template.

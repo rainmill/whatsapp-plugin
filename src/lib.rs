@@ -26,7 +26,7 @@ use laterite_core::{t, BootCx, CoreResult, Crypt, Db, MigrationSet, Module, Modu
 use rainmill_vault::{KindReg, Lease, SlotReg, VaultError};
 
 pub use graph::{use_graph, Graph, GraphError};
-pub use messages::{send, Message, MessageFailed};
+pub use messages::{send, Message, MessageDelivered, MessageFailed};
 pub use seeds::Seed;
 pub use templates::{Draft, Preview, Template};
 

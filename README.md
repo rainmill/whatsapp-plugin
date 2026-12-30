@@ -129,7 +129,7 @@ register(&db, "rainmill.semaphore.code", "rainmill.whatsapp", "acme_login_code",
 | The values, in order | The body's values, as many as the WhatsApp template takes |
 | The first value | The button's value too, where the template has a copy-code button |
 
-A message WhatsApp gives up on is marked failed in Semaphore's log.
+A message Meta reports delivered is marked delivered in Semaphore's log, so a code is not sent on by SMS; one it gives up on is marked failed.
 
 ## When Meta fails
 

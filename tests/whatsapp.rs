@@ -266,12 +266,23 @@ async fn templates_are_mirrored_and_a_message_is_sent_and_followed() {
         json!({ "entry": [{ "changes": [{ "field": "messages", "value": { "statuses": [entry] } }] }] })
     };
     let pricing = json!({ "pricing": { "billable": true, "pricing_model": "PMP", "type": "regular", "category": "utility" } });
+    // A delivery is announced, for whoever waits on it.
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let bus = Events::builder(db.clone())
+        .listen::<rainmill_whatsapp::MessageDelivered>(Heard(heard.clone()))
+        .build()
+        .unwrap();
     assert_eq!(
-        rainmill_whatsapp::webhook::apply(&db, &report("delivered", pricing))
-            .await
-            .unwrap(),
+        rainmill_whatsapp::webhook::apply_announcing(
+            &db,
+            Some(&bus),
+            &report("delivered", pricing)
+        )
+        .await
+        .unwrap(),
         1
     );
+    assert_eq!(*heard.lock().unwrap(), vec![id]);
     assert_eq!(column(&db, id, "state").await, "delivered");
     assert_eq!(column(&db, id, "billable").await, "1");
     assert_eq!(column(&db, id, "pricing_category").await, "utility");
@@ -485,4 +496,19 @@ fn an_authentication_template_is_sent_to_meta_without_wording() {
         ..draft
     };
     assert_eq!(too_long.problems()[0].0, "code_expiry_minutes");
+}
+
+/// Keeps the ids of the deliveries it hears.
+struct Heard(Arc<Mutex<Vec<i64>>>);
+
+#[async_trait]
+impl laterite_core::Listener<rainmill_whatsapp::MessageDelivered> for Heard {
+    async fn handle(
+        &self,
+        _cx: &laterite_core::EventCx<'_>,
+        event: &rainmill_whatsapp::MessageDelivered,
+    ) -> Result<(), laterite_core::EventError> {
+        self.0.lock().unwrap().push(event.id);
+        Ok(())
+    }
 }

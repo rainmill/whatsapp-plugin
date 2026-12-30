@@ -82,6 +82,17 @@ impl Event for MessageFailed {
     const NAME: &'static str = "rainmill.whatsapp.message.failed";
 }
 
+/// Meta reported a message delivered to the phone. `id` is its row in the log.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MessageDelivered {
+    /// The message's row id, as [`send`] returned it.
+    pub id: i64,
+}
+
+impl Event for MessageDelivered {
+    const NAME: &'static str = "rainmill.whatsapp.message.delivered";
+}
+
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }

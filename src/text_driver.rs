@@ -11,7 +11,7 @@ use laterite_core::strata::async_trait;
 use laterite_core::{t, Registry};
 use std::sync::Arc;
 
-use crate::{templates, Message, MessageFailed, WhatsAppError};
+use crate::{templates, Message, MessageDelivered, MessageFailed, WhatsAppError};
 
 /// The point this driver is offered to.
 const POINT: &str = "rainmill.semaphore.driver";
@@ -87,6 +87,24 @@ impl Extension for Driver {
     }
 }
 
+/// Tells the point's owner a message reached the phone.
+struct Delivered;
+
+#[async_trait]
+impl Listener<MessageDelivered> for Delivered {
+    async fn handle(&self, cx: &EventCx<'_>, event: &MessageDelivered) -> Result<(), EventError> {
+        cx.events()
+            .emit(&Signal::new(
+                POINT,
+                DRIVER,
+                "delivered",
+                json!({ "provider_id": event.id.to_string() }),
+            ))
+            .await;
+        Ok(())
+    }
+}
+
 /// Tells the point's owner a message was given up on.
 struct GaveUp;
 
@@ -108,7 +126,8 @@ impl Listener<MessageFailed> for GaveUp {
 pub(crate) fn register(registry: &mut Registry) {
     registry.add(
         ExtensionReg::new(POINT, DRIVER, t!("WhatsApp"), Arc::new(Driver))
-            .about(json!({ "needs_registration": true })),
+            .about(json!({ "needs_registration": true, "reports_delivery": true })),
     );
     registry.listen::<MessageFailed>(GaveUp);
+    registry.listen::<MessageDelivered>(Delivered);
 }
